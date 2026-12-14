@@ -6,6 +6,127 @@ extension TagNode {
     var childrenOrNil: [TagNode]? { children.isEmpty ? nil : children }
 }
 
+/// The Library sidebar's switch. Discover keeps the Tags list.
+enum SidebarTab: Hashable {
+    case tags, explore
+
+    static func of(_ mode: LibraryMode) -> SidebarTab {
+        mode == .find || mode == .schema ? .explore : .tags
+    }
+}
+
+/// The Explore tab's two views: the query as Venn diagrams, or the
+/// library through a theory (a schema tree, with its own vocabulary).
+enum ExplorePane: String {
+    case venn, theory
+
+    private static let lastKey = "explorePane"
+
+    /// The one Explore opens on.
+    static var last: ExplorePane {
+        get { UserDefaults.standard.string(forKey: lastKey).flatMap(ExplorePane.init) ?? .venn }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: lastKey) }
+    }
+}
+
+extension TagStore {
+    func show(_ tab: SidebarTab) {
+        switch tab {
+        case .tags:
+            setTagsAsDiagram(false)
+        case .explore:
+            show(ExplorePane.last)
+        }
+    }
+
+    func show(_ pane: ExplorePane) {
+        ExplorePane.last = pane
+        switch pane {
+        case .venn:
+            setTagsAsDiagram(true)
+        case .theory:
+            setMode(.schema)
+        }
+    }
+}
+
+/// Tags | Explore. Choosing Explore opens Venn | Theory beneath it; the row
+/// folds away once the pointer leaves the header, and hovering Explore
+/// again brings it back.
+private struct SidebarTabPicker: View {
+    @EnvironmentObject var store: TagStore
+    @State private var width: CGFloat = 0
+    @State private var panesShown = false
+    @State private var hideTask: Task<Void, Never>?
+
+    private var exploring: Bool { SidebarTab.of(store.mode) == .explore }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("", selection: Binding(get: { SidebarTab.of(store.mode) }, set: { store.show($0) })) {
+                Text("Tags").tag(SidebarTab.tags)
+                Text("Explore").tag(SidebarTab.explore)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(8)
+            .help("Pick tags from the list, or explore: the query as Venn diagrams (⌘D), or images through a theory (⇧⌘K)")
+            .background(GeometryReader { geo in
+                Color.clear
+                    .onAppear { width = geo.size.width }
+                    .onChange(of: geo.size.width) { width = $0 }
+            })
+            .onContinuousHover { phase in
+                if case .active(let point) = phase, exploring, point.x > width / 2 {
+                    setPanes(true)
+                }
+            }
+            if exploring && panesShown {
+                panes
+                    .padding(.horizontal, 8).padding(.bottom, 8)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .clipped()
+        .onHover { inside in
+            if !inside {
+                setPanes(false)
+            }
+        }
+        .onChange(of: exploring) { now in
+            setPanes(now)
+        }
+        .onAppear { panesShown = exploring }
+    }
+
+    private var panes: some View {
+        Picker("", selection: Binding(get: { store.mode == .schema ? ExplorePane.theory : .venn },
+                                      set: { store.show($0) })) {
+            Text("Venn").tag(ExplorePane.venn)
+            Text("Theory").tag(ExplorePane.theory)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .controlSize(.small)
+    }
+
+    /// Open at once; fold after a beat, so a brief exit doesn't flicker.
+    private func setPanes(_ show: Bool) {
+        hideTask?.cancel()
+        if show {
+            withAnimation(.easeOut(duration: 0.15)) { panesShown = true }
+            return
+        }
+        hideTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard !Task.isCancelled else {
+                return
+            }
+            withAnimation(.easeInOut(duration: 0.15)) { panesShown = false }
+        }
+    }
+}
+
 struct SidebarView: View {
     @EnvironmentObject var store: TagStore
     @State private var search = ""
@@ -19,20 +140,15 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if store.mode == .tags || store.mode == .find || store.mode == .explore {
-                Picker("", selection: Binding(get: { store.mode == .find }, set: { store.setTagsAsDiagram($0) })) {
-                    Text("Tags").tag(false)
-                    Text("Query").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .padding(8)
-                .help("Pick tags from the list, or build the query as Venn diagrams (⌘D)")
+            if store.mode == .tags || store.mode == .find || store.mode == .explore || store.mode == .schema {
+                SidebarTabPicker()
                 Divider()
             }
 
             if store.mode == .find {
                 FindView()
+            } else if store.mode == .schema {
+                SchemaSidebar()
             } else {
                 if store.mode == .queue {
                     queueControls
@@ -118,7 +234,7 @@ struct SidebarView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("Explore the whole library")
+        .help("Discover from the whole library")
     }
 
     private var tagRows: some View {

@@ -21,6 +21,7 @@ import Accelerate
 //   similar:  similarTo = [paths]                    → rank the index by likeness to them
 //   explore:  explore = {tastes, avoid, exclude, …}  → candidates with their vectors
 //   duplicates: duplicates = {threshold, paths?}     → pairs of near-identical images
+//   classify: classify = {labels, roots, within?, …} → zero-shot best images per label
 
 // MARK: - Wire contract (hand-copied from Sources/PluginContract.swift)
 
@@ -63,6 +64,26 @@ struct SuggestRequest: Codable {
     let similarTo: [String]?
     let duplicates: DuplicatesQuery?
     let explore: ExploreQuery?
+    let classify: ClassifyQuery?
+}
+/// Zero-shot labelling: each label's prompts are encoded and averaged, then
+/// every indexed image under `roots` is scored against every label.
+struct ClassifyLabel: Codable {
+    let id: String
+    let prompts: [String]
+}
+struct ClassifyQuery: Codable {
+    let labels: [ClassifyLabel]
+    let roots: [String]
+    let exclude: [String]
+    let within: [String]?
+    let perLabel: Int
+    let minScore: Double
+    let only: [String]?
+}
+struct ClassifyClass: Codable {
+    let id: String
+    let hits: [SearchHit]
 }
 /// Near-duplicate scan: every pair of indexed images (restricted to `paths`
 /// when given) at or above `threshold` cosine.
@@ -102,6 +123,7 @@ struct SuggestResponse: Codable {
     let indexedCount: Int
     var pairs: [DuplicatePair]? = nil
     var explore: ExploreResult? = nil
+    var classes: [ClassifyClass]? = nil
 }
 
 // MARK: - Config
@@ -593,15 +615,22 @@ func compactIfNeeded() {
 // MARK: - Query
 
 func search(_ text: String, textEncoder: ClipEncoder) -> [SearchHit] {
-    guard meta.dim > 0, meta.rows > 0 else { return [] }
-    let tokenizer = CLIPTokenizer(resourceDir: resourceDir)
-    let tokens = tokenizer.encode_full(text: text)
-    guard let arr = try? MLMultiArray(shape: [1, NSNumber(value: tokens.count)], dataType: .int32) else { return [] }
+    guard meta.dim > 0, meta.rows > 0, let q = textVector(text, textEncoder: textEncoder) else { return [] }
+    return rank(q, minScore: config.minScore, excluding: [])
+}
+
+/// Loading the vocab and merges takes about a second: once per process.
+let sharedTokenizer = CLIPTokenizer(resourceDir: resourceDir)
+
+/// One text through the text encoder, at the index's dimension.
+func textVector(_ text: String, textEncoder: ClipEncoder) -> [Float]? {
+    let tokens = sharedTokenizer.encode_full(text: text)
+    guard let arr = try? MLMultiArray(shape: [1, NSNumber(value: tokens.count)], dataType: .int32) else { return nil }
     for (i, t) in tokens.enumerated() { arr[i] = NSNumber(value: Int32(t)) }
     guard let provider = try? MLDictionaryFeatureProvider(dictionary: [textEncoder.inputName: arr]),
           let out = try? textEncoder.model.prediction(from: provider),
-          let q = textEncoder.vector(from: out), q.count == meta.dim else { return [] }
-    return rank(q, minScore: config.minScore, excluding: [])
+          let q = textEncoder.vector(from: out), q.count == meta.dim else { return nil }
+    return q
 }
 
 /// Images like the given ones: their vectors (stored, or embedded now for a
@@ -800,6 +829,99 @@ func exploreCandidates(_ q: ExploreQuery) -> ExploreResult {
     return ExploreResult(model: meta.model, candidates: out)
 }
 
+// MARK: - Classify
+
+/// Zero-shot: which images each label fits best. Raw text↔image cosine has a
+/// strong per-image and per-prompt bias, so scores are double-centred: each
+/// image's mean over the labels is subtracted, then each label is z-scored
+/// over every image under `roots`. A hit's score is that z (how unusual this
+/// image is for this label), so `minScore` around 1.5–2 keeps the standouts.
+/// `within` narrows the hits and `only` the labels answered, never the
+/// statistics: the other labels are context. Read-only.
+func classify(_ q: ClassifyQuery, textEncoder: ClipEncoder) -> [ClassifyClass] {
+    guard meta.dim > 0, meta.rows > 0, let fh = try? FileHandle(forReadingFrom: binURL) else { return [] }
+    defer { try? fh.close() }
+    let dim = meta.dim
+    var labelIDs: [String] = []
+    var labelVectors: [Float] = []
+    for label in q.labels {
+        var sum = [Float](repeating: 0, count: dim)
+        var used = 0
+        for prompt in label.prompts {
+            if let v = textVector(prompt, textEncoder: textEncoder) {
+                vDSP_vadd(sum, 1, v, 1, &sum, 1, vDSP_Length(dim))
+                used += 1
+            }
+        }
+        if used > 0 {
+            normalize(&sum)
+            labelIDs.append(label.id)
+            labelVectors += sum
+        }
+    }
+    guard !labelIDs.isEmpty else { return [] }
+
+    let size = Int(lseek(fh.fileDescriptor, 0, SEEK_END))
+    guard size > 0, let raw = mmap(nil, size, PROT_READ, MAP_PRIVATE, fh.fileDescriptor, 0),
+          raw != MAP_FAILED else { return [] }
+    defer { munmap(raw, size) }
+    let stored = UnsafePointer(raw.assumingMemoryBound(to: Float.self))
+
+    let excluded = Set(q.exclude)
+    let prefixes = q.roots.map { $0.hasSuffix("/") ? $0 : $0 + "/" }
+    let eligible = meta.images.filter { path, rec in
+        rec.row >= 0 && (rec.row + 1) * dim * 4 <= size && !excluded.contains(path)
+            && prefixes.contains { path.hasPrefix($0) }
+    }.map { (path: $0.key, row: $0.value.row) }
+    guard eligible.count > 1 else { return [] }
+
+    let labelCount = labelIDs.count
+    var scores = [Float](repeating: 0, count: eligible.count * labelCount)
+    labelVectors.withUnsafeBufferPointer { lp in
+        for (i, entry) in eligible.enumerated() {
+            let image = stored.advanced(by: entry.row * dim)
+            var mean: Float = 0
+            for l in 0..<labelCount {
+                var d: Float = 0
+                vDSP_dotpr(image, 1, lp.baseAddress!.advanced(by: l * dim), 1, &d, vDSP_Length(dim))
+                scores[i * labelCount + l] = d
+                mean += d
+            }
+            // With one label there's nothing to centre against: its mean is itself.
+            if labelCount > 1 {
+                mean /= Float(labelCount)
+                for l in 0..<labelCount {
+                    scores[i * labelCount + l] -= mean
+                }
+            }
+        }
+    }
+
+    let within = q.within.map { Set($0) }
+    let answered = q.only.map { Set($0) }
+    var out: [ClassifyClass] = []
+    for l in 0..<labelCount where answered?.contains(labelIDs[l]) ?? true {
+        var mean: Float = 0, sq: Float = 0
+        for i in eligible.indices {
+            let s = scores[i * labelCount + l]
+            mean += s
+            sq += s * s
+        }
+        mean /= Float(eligible.count)
+        let std = max(sqrt(max(sq / Float(eligible.count) - mean * mean, 0)), 1e-6)
+        var hits: [SearchHit] = []
+        for (i, entry) in eligible.enumerated() where within?.contains(entry.path) ?? true {
+            let z = Double((scores[i * labelCount + l] - mean) / std)
+            if z >= q.minScore {
+                hits.append(SearchHit(path: entry.path, score: z))
+            }
+        }
+        hits.sort { $0.score > $1.score }
+        out.append(ClassifyClass(id: labelIDs[l], hits: Array(hits.prefix(max(0, q.perLabel)))))
+    }
+    return out
+}
+
 // MARK: - Main
 
 let input = FileHandle.standardInput.readDataToEndOfFile()
@@ -815,12 +937,13 @@ let query = req.query?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
 let similarTo = req.similarTo ?? []
 var hits: [SearchHit] = []
 var pairs: [DuplicatePair]?
+var classes: [ClassifyClass]?
 let exploreResult = req.explore.map(exploreCandidates)
 if let dup = req.duplicates {
     pairs = duplicatePairs(dup)   // read-only, like search: no lock (a warm-up may hold it for minutes)
 }
 
-if !library.isEmpty || !query.isEmpty || !similarTo.isEmpty {
+if !library.isEmpty || !query.isEmpty || !similarTo.isEmpty || req.classify != nil {
     let spec = ModelSpec(variant: config.variant)
     if let reason = ensureModels(spec) {
         stderrLine("CLIP model unavailable: \(reason)")
@@ -834,6 +957,13 @@ if !library.isEmpty || !query.isEmpty || !similarTo.isEmpty {
                 }
             } else {
                 stderrLine("CLIP image encoder failed to load")
+            }
+        }
+        if let q = req.classify {
+            if let enc = ClipEncoder.load(spec.compiled(spec.textName), wantsImage: false) {
+                classes = classify(q, textEncoder: enc)
+            } else {
+                stderrLine("CLIP text encoder failed to load")
             }
         }
         if !query.isEmpty {
@@ -851,7 +981,7 @@ if !library.isEmpty || !query.isEmpty || !similarTo.isEmpty {
 }
 
 let resp = SuggestResponse(protocolVersion: 1, suggestions: [], hits: hits, indexedCount: liveCount,
-                           pairs: pairs, explore: exploreResult)
+                           pairs: pairs, explore: exploreResult, classes: classes)
 let encoder = JSONEncoder()
 FileHandle.standardOutput.write((try? encoder.encode(resp))
     ?? Data("{\"protocolVersion\":1,\"suggestions\":[],\"hits\":[],\"indexedCount\":0}".utf8))

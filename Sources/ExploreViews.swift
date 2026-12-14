@@ -13,7 +13,7 @@ struct ExploreBar: View {
         HStack(spacing: 10) {
             ExploreToggle()
             if store.vaultPartition != nil || store.exploreInVault {
-                Picker("Explore", selection: Binding(
+                Picker("Discover", selection: Binding(
                     get: { store.exploreInVault },
                     set: { store.setExploreInVault($0) })) {
                     Text("Library").tag(false)
@@ -22,7 +22,7 @@ struct ExploreBar: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
-                .help("Explore the hidden files, with a taste profile kept in the vault")
+                .help("Discover among the hidden files, with a taste profile kept in the vault")
             }
             if explore.showingLiked {
                 Button { explore.leaveLiked() } label: {
@@ -84,7 +84,7 @@ struct ExploreBar: View {
     }
 
     private func makeBoard() {
-        let name = explore.showingLiked ? "Liked" : "Explore \(Date().formatted(date: .abbreviated, time: .omitted))"
+        let name = explore.showingLiked ? "Liked" : "Discover \(Date().formatted(date: .abbreviated, time: .omitted))"
         Task { @MainActor in
             if let id = await boards.createFromResults(store, name: name) {
                 openWindow(id: "board", value: id)
@@ -107,12 +107,12 @@ struct ExploreToggle: View {
                 store.setMode(.explore)
             }
         } label: {
-            Label("Explore", systemImage: "sparkles")
+            Label("Discover", systemImage: "sparkles")
         }
         .buttonStyle(.bordered)
         .tint(on ? Color.accentColor : nil)
         .background(on ? Color.accentColor.opacity(0.25) : .clear, in: RoundedRectangle(cornerRadius: 6))
-        .help(on ? "Stop exploring and list the results (⌘3)" : "Explore: batches of the library, steered by what you like (⌘3)")
+        .help(on ? "Stop discovering and list the results (⌘3)" : "Discover: batches of the library, steered by what you like (⌘3)")
     }
 }
 
@@ -164,7 +164,7 @@ struct ExploreEmptyState: View {
         } else {
             switch explore.status {
             case .noPlugin:
-                message("sparkles", "Explore needs the CLIP plugin",
+                message("sparkles", "Discover needs the CLIP plugin",
                         "Enable Overlap CLIP Search in the Plugins menu")
             case .noIndex:
                 message("sparkles", "Search index not built yet",
@@ -244,7 +244,7 @@ struct TasteFooter: View {
     private func confirmReset() {
         let alert = NSAlert()
         alert.messageText = "Reset your taste profile?"
-        alert.informativeText = "This forgets every like and everything Explore has learned. Your images and tags aren't touched."
+        alert.informativeText = "This forgets every like and everything Discover has learned. Your images and tags aren't touched."
         alert.addButton(withTitle: "Reset")
         alert.addButton(withTitle: "Cancel")
         if alert.runModal() == .alertFirstButtonReturn {

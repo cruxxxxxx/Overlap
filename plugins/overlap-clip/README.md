@@ -55,3 +55,13 @@ echo '{"protocolVersion":1,"files":[],"library":[{"path":"/Users/me/Pictures/x.j
 echo '{"protocolVersion":1,"files":[],"library":[],"query":"a dog"}' \
   | OVERLAP_PLUGIN_CACHE=/tmp/oc ./overlap-clip          # → {"hits":[…]}
 ```
+
+## Classify
+
+`classify` encodes each label's prompts with the text encoder, averages them,
+and scores every indexed image under `roots` against every label. Raw
+text↔image cosine carries a strong per-image and per-prompt bias, so scores are
+double-centred: each image's mean over the labels is subtracted, then each
+label is z-scored over the images. A hit's `score` is that z; 1.5 and up is a
+standout. About 2 s for 31 labels over 5k images, mostly loading the text
+encoder.

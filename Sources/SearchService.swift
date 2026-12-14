@@ -53,6 +53,22 @@ enum SearchEngine {
         return ExploreOutcome(result: response?.explore, indexedCount: response?.indexedCount, ranPlugin: true)
     }
 
+    /// Zero-shot hits per label from the first enabled plugin that can do it.
+    /// Library partition only. Nil when no plugin answered.
+    nonisolated static func classify(_ query: ClassifyQuery, disabledIDs: Set<String>,
+                                     pluginSettings: [String: [String: SettingValue]]) async -> [ClassifyClass]? {
+        guard let plugin = searchPlugins(disabledIDs: disabledIDs, capability: "classify").first else {
+            return nil
+        }
+        let request = SuggestRequest(files: [], knownTags: nil, library: nil,
+                                     settings: TagStore.effectiveSettings(for: plugin, stored: pluginSettings),
+                                     classify: query)
+        let timeout = plugin.manifest.queryTimeoutMs ?? min(plugin.manifest.timeoutMs, 60_000)
+        let response = SuggestionEngine.runProcess(plugin, request: request, timeoutMs: timeout,
+                                                   partition: .library, onProgress: nil)
+        return response?.classes
+    }
+
     /// Runs off-main (call from a detached task).
     nonisolated static func run(query: String?, similarTo: [String]? = nil, library: [LibraryItem],
                                 disabledIDs: Set<String> = [],

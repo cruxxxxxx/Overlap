@@ -9,6 +9,7 @@ struct OverlapApp: App {
     @StateObject private var sources = SourceStore()
     @StateObject private var remote = RemoteBrowseModel()
     @StateObject private var explore = ExploreModel()
+    @StateObject private var schema = SchemaModel()
 
     static var defaultScope: URL {
         FileManager.default.homeDirectoryForCurrentUser
@@ -23,6 +24,7 @@ struct OverlapApp: App {
                 .environmentObject(sources)
                 .environmentObject(remote)
                 .environmentObject(explore)
+                .environmentObject(schema)
                 .frame(minWidth: 900, minHeight: 560)
                 .background(MainWindowReader())
                 .onAppear {
@@ -30,6 +32,7 @@ struct OverlapApp: App {
                     sources.attach(to: store)
                     remote.attach(sources: sources, tags: store)
                     explore.attach(to: store)
+                    schema.attach(to: store)
                 }
         }
         .commands {
@@ -258,7 +261,7 @@ struct ContentView: View {
     var body: some View {
         NavigationSplitView {
             SidebarView()
-                .frame(minWidth: 240)
+                .frame(minWidth: store.mode == .schema ? 320 : 240)
         } detail: {
             ResultsGridView()
         }
@@ -396,7 +399,7 @@ enum LibraryTab: Hashable {
 
     static func of(_ mode: LibraryMode) -> LibraryTab? {
         switch mode {
-        case .tags, .find, .explore:
+        case .tags, .find, .explore, .schema:
             return .library
         case .queue:
             return .queue
@@ -461,7 +464,7 @@ struct LibraryTabMenuItems: View {
             .keyboardShortcut("1", modifiers: .command)
         Button("Queue") { store.show(.queue) }
             .keyboardShortcut("2", modifiers: .command)
-        Button(store.mode == .explore ? "Stop Exploring" : "Explore") {
+        Button(store.mode == .explore ? "Stop Discovering" : "Discover") {
             if store.mode == .explore {
                 store.showTagsTab()
             } else {
@@ -469,10 +472,16 @@ struct LibraryTabMenuItems: View {
             }
         }
         .keyboardShortcut("3", modifiers: .command)
-        Button(store.mode == .find ? "Show Tags" : "Show Query") {
-            store.setTagsAsDiagram(store.mode != .find)
+        Button(store.mode == .find ? "Show Tags" : "Show Venn") {
+            if store.mode == .find {
+                store.show(.tags)
+            } else {
+                store.show(.venn)
+            }
         }
         .keyboardShortcut("d", modifiers: .command)
+        Button("Show Theory") { store.show(.theory) }
+            .keyboardShortcut("k", modifiers: [.command, .shift])
     }
 }
 

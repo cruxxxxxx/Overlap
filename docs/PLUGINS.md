@@ -74,7 +74,7 @@ never blocks the others or the app.
 | `wantsKnownTags` | include the user's full tag vocabulary in the request |
 | `wantsLibrary` | include the whole tagged-library corpus (for similarity/clustering) |
 | `timeoutMs` | kill the process after this long |
-| `capabilities` | optional; `["suggest"]` (default) and/or `["search"]`, `["similar"]`, `["duplicates"]`, `["explore"]` — see [Search plugins](#search-plugins-capabilities-search) |
+| `capabilities` | optional; `["suggest"]` (default) and/or `["search"]`, `["similar"]`, `["duplicates"]`, `["explore"]`, `["classify"]` — see [Search plugins](#search-plugins-capabilities-search) |
 | `queryTimeoutMs` | optional, search plugins only: budget for one query (indexing uses `timeoutMs`) |
 
 ---
@@ -218,7 +218,7 @@ Two more shapes over the same index, each behind its own capability:
 
 ### Explore (`"explore"`)
 
-The Explore page draws each batch from your index. Overlap keeps the taste
+The Discover feed draws each batch from your index. Overlap keeps the taste
 profile itself and sends only vectors:
 
 ```json
@@ -238,8 +238,32 @@ Float32, normalized, as you stored them.
 - It runs on every batch, so don't load a model for it. Hidden-tag and vault
   files are never named in the request; any you return are dropped.
 
+### Classify (`"classify"`)
+
+Explore ▸ Theory (⇧⌘K) asks which images best fit
+each concept of the chosen theory, zero-shot, and which techniques one image stands out for:
+
+```json
+"classify": { "labels": [{ "id": "leading-lines", "prompts": ["a road receding…", "…"] }],
+              "roots": ["/folder"], "exclude": ["/path"], "within": ["/one/image.jpg"],
+              "perLabel": 40, "minScore": 1.5, "only": ["leading-lines"] }
+```
+
+Answer with `classes: [{ "id", "hits": [{ "path", "score" }] }]`, one per
+label, best first, at most `perLabel` hits scoring at least `minScore`.
+
+- `score` is yours to define but `minScore` is on the same scale. Overlap
+  sends values around 1–2, meant as a z-score: how far this image stands out
+  for this label compared with the rest of `roots`.
+- `within` (optional) narrows the hits, not the comparison: per-image
+  suggestions send one path and still need the whole library for context.
+- `only` (optional) names the labels to answer. The rest are context: Overlap
+  always sends the whole schema, so a score can mean "more this label than
+  the others" even when one label is asked for.
+- Stay under `roots`; skip `exclude`. Overlap never sends vault roots.
+
 `plugins/overlap-clip/` is the reference: MobileCLIP-S2 (Core ML) image + text
-encoders, downloaded on first use. It has all four capabilities.
+encoders, downloaded on first use. It has all five capabilities.
 
 ---
 

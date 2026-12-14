@@ -78,6 +78,8 @@ final class TagStore: ObservableObject {
     @Published private(set) var exploreAvailable = false
     /// The Explore page's current files, in display order.
     private var exploreURLs: [URL] = []
+    /// The Schema tab's results, in its own order (tagged, then suggested).
+    private var schemaURLs: [URL] = []
     /// Runs before the vault reconciles: the taste profile drops hidden files.
     var onPrivacyChange: (() -> Void)?
     @Published private(set) var searching = false {
@@ -1036,7 +1038,7 @@ final class TagStore: ObservableObject {
     /// Make `q` the live query: diagrams, excludes, type filter (when it has
     /// one), and the search (run, or cleared when it has none).
     func applyQuery(_ q: SavedQuery) {
-        if mode == .queue || mode == .remote {
+        if mode == .queue || mode == .remote || mode == .schema {
             mode = tagsAsDiagram ? .find : .tags
             lastLibraryMode = mode
             selection = []
@@ -1753,6 +1755,10 @@ final class TagStore: ObservableObject {
         }
         if mode == .explore {
             results = resolvedExploreItems()
+            return
+        }
+        if mode == .schema {
+            results = resolvedSchemaItems()
             return
         }
         if mode == .queue {
@@ -2742,6 +2748,37 @@ final class TagStore: ObservableObject {
         }.value
     }
 
+    // MARK: - Schema
+
+    /// Visible library files carrying each of `tags`, in one pass.
+    func items(taggedWith tags: Set<String>) -> [String: [FileItem]] {
+        var byTag: [String: [FileItem]] = [:]
+        for item in visibleItems {
+            for tag in item.tags where tags.contains(tag) {
+                byTag[tag, default: []].append(item)
+            }
+        }
+        return byTag
+    }
+
+    var classifyAvailable: Bool {
+        !SearchEngine.searchPlugins(disabledIDs: disabledPluginIDs, capability: "classify").isEmpty
+    }
+
+    /// Zero-shot suggestions over the library partition: the scope and watched
+    /// folders, never the vault, and nothing withheld from plugins.
+    func runClassify(labels: [ClassifyLabel], only: [String]? = nil, within: [String]? = nil,
+                     perLabel: Int, minScore: Double) async -> [ClassifyClass]? {
+        let query = ClassifyQuery(labels: labels,
+                                  roots: ([scopeURL] + queueFolders).map { Self.canon($0.path).path },
+                                  exclude: Array(pathsWithheldFromPlugins()),
+                                  within: within, perLabel: perLabel, minScore: minScore, only: only)
+        let disabled = disabledPluginIDs, settings = pluginSettings
+        return await Task.detached(priority: .userInitiated) {
+            await SearchEngine.classify(query, disabledIDs: disabled, pluginSettings: settings)
+        }.value
+    }
+
     private func refreshSearchAvailability() {
         searchAvailable = !SearchEngine.searchPlugins(disabledIDs: disabledPluginIDs).isEmpty
         similarAvailable = !SearchEngine.searchPlugins(disabledIDs: disabledPluginIDs,
@@ -3300,8 +3337,8 @@ final class TagStore: ObservableObject {
 
     /// The Library tab as it was left: Tags, Query or Explore.
     func showLibrary() {
-        if lastLibraryMode == .explore {
-            setMode(.explore)
+        if lastLibraryMode == .explore || lastLibraryMode == .schema {
+            setMode(lastLibraryMode)
         } else {
             showTagsTab()
         }
@@ -3315,7 +3352,7 @@ final class TagStore: ObservableObject {
     func setMode(_ m: LibraryMode) {
         guard m != mode else { return }
         mode = m
-        if m == .tags || m == .find || m == .explore {
+        if m == .tags || m == .find || m == .explore || m == .schema {
             lastLibraryMode = m
         }
         selection = []
@@ -3357,6 +3394,35 @@ final class TagStore: ObservableObject {
             }
             let item = catalog[url.path] ?? FileItem.load(url)
             return exploreMaySee(item) ? item : nil
+        }
+    }
+
+    /// Replace the Schema tab's results, keeping whatever is still selected.
+    func showSchema(_ urls: [URL]) {
+        schemaURLs = urls
+        guard mode == .schema else {
+            return
+        }
+        results = resolvedSchemaItems()
+        selection.formIntersection(results.map(\.id))
+    }
+
+    /// Tagged files come from the visible catalog (so the lock applies);
+    /// a suggestion outside it is loaded fresh and shown only if plugins may
+    /// see it. A catalog file missing from the visible pool is hidden: skipped.
+    private func resolvedSchemaItems() -> [FileItem] {
+        let visible = Dictionary(visibleItems.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let catalog = Set(allItems.map(\.id))
+        let fm = FileManager.default
+        return schemaURLs.compactMap { url in
+            if let item = visible[url.path] {
+                return item
+            }
+            guard !catalog.contains(url.path), fm.fileExists(atPath: url.path) else {
+                return nil
+            }
+            let item = FileItem.load(url)
+            return pluginMaySee(item) ? item : nil
         }
     }
 

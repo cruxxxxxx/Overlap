@@ -43,6 +43,8 @@ struct ResultsGridView: View {
                 RemoteBar(thumbSize: $thumbSize)
             } else if store.mode == .explore {
                 ExploreBar(thumbSize: $thumbSize)
+            } else if store.mode == .schema {
+                SchemaBar(thumbSize: $thumbSize)
             } else {
                 QueryBar(thumbSize: $thumbSize)
             }
@@ -402,7 +404,7 @@ struct ResultsGridView: View {
         // the text-field pass-through. Handled here, not as a menu shortcut, so
         // it can't collide with Edit ▸ Find.
         if event.keyCode == 3, event.modifierFlags.contains(.command),
-           !event.modifierFlags.contains(.shift), store.searchAvailable, store.mode != .queue, store.mode != .remote, store.mode != .explore {
+           !event.modifierFlags.contains(.shift), store.searchAvailable, store.mode != .queue, store.mode != .remote, store.mode != .explore, store.mode != .schema {
             store.requestSearchFocus()
             return nil
         }
@@ -653,6 +655,9 @@ struct ResultsGridView: View {
             .overlay(alignment: .topTrailing) {
                 if store.mode == .explore { ExploreLikeButton(url: item.url) }
             }
+            .overlay(alignment: .bottom) {
+                if store.mode == .schema { SchemaSuggestionBadge(path: item.id) }
+            }
             .id(item.id)
             .onTapGesture(count: 2) { handleOpen(item) }
             .onTapGesture { handleClick(item) }
@@ -673,6 +678,11 @@ struct ResultsGridView: View {
                 .overlay(alignment: .topTrailing) {
                     if store.mode == .explore, let item = primarySelected {
                         ExploreLikeButton(url: item.url).font(.title2).padding(6)
+                    }
+                }
+                .overlay(alignment: .top) {
+                    if store.mode == .schema, let item = primarySelected {
+                        SchemaSuggestionBadge(path: item.id, large: true).padding(10)
                     }
                 }
                 .frame(maxHeight: .infinity)
@@ -951,6 +961,8 @@ struct ResultsGridView: View {
                 remoteEmptyState
             } else if store.mode == .explore {
                 ExploreEmptyState()
+            } else if store.mode == .schema {
+                SchemaEmptyState()
             } else if store.mode == .queue {
                 Image(systemName: "tray").font(.system(size: 40)).foregroundStyle(.tertiary)
                 Text("Queue empty")
@@ -1091,6 +1103,9 @@ struct ResultsGridView: View {
 
     @ViewBuilder
     private func libraryMenu(for item: FileItem) -> some View {
+        if store.mode == .schema {
+            SchemaContextItems(path: item.id)
+        }
         if store.mode == .explore {
             let targets = targetURLs(for: item)
             Button(explore.isLiked(item.url) ? "Unlike" : "Like") { explore.toggleLike(targets) }

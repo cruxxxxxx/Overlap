@@ -520,7 +520,7 @@ extension BoardStore {
             paths = Array(paths.prefix(limit))
         }
         let description = store.queryDescription
-        let query = source ?? (store.mode == .queue || store.mode == .explore
+        let query = source ?? (store.mode == .queue || store.mode == .explore || store.mode == .schema
             ? nil
             : store.currentQuerySnapshot(name: description, includeTypes: true))
         let fromHidden = store.resultsFromHiddenSource

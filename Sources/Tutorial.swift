@@ -112,7 +112,7 @@ final class TutorialModel: ObservableObject {
         TutorialStep(
             target: .sidebar, kind: .info,
             title: "7 · Find overlaps",
-            body: "“Query” at the top of the sidebar (⌘D) shows the same query as Venn diagrams — click the overlaps to find images that share tags."),
+            body: "“Explore ▸ Venn” at the top of the sidebar (⌘D) shows the same query as Venn diagrams — click the overlaps to find images that share tags."),
         TutorialStep(
             target: .center, kind: .info,
             title: "You're set!",

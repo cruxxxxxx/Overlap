@@ -6,7 +6,7 @@
   "local": true,
   "exec": "overlap-clip",
   "handles": ["image"],
-  "capabilities": ["search", "similar", "duplicates", "explore"],
+  "capabilities": ["search", "similar", "duplicates", "explore", "classify"],
   "batch": true,
   "wantsKnownTags": false,
   "wantsLibrary": true,

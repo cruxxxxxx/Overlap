@@ -30,6 +30,7 @@ struct SuggestRequest: Codable {
     var similarTo: [String]? = nil    // `similar` plugins only: rank by likeness to these images
     var duplicates: DuplicatesQuery? = nil  // `duplicates` plugins only: near-identical pairs
     var explore: ExploreQuery? = nil  // `explore` plugins only: candidates for the Explore page
+    var classify: ClassifyQuery? = nil  // `classify` plugins only: zero-shot images per label
 }
 
 /// One Explore draw. Vectors are base64 little-endian Float32 at the index's
@@ -67,6 +68,31 @@ struct DuplicatePair: Codable, Hashable {
     let a: String
     let b: String
     let score: Double
+}
+
+/// Zero-shot labelling over the plugin's index: for each label, the images
+/// under `roots` that fit it best. `score` on a hit is plugin-defined; for
+/// overlap-clip it's a z-score (how unusual the image is for that label), and
+/// `minScore` is on the same scale. `within` narrows the hits only; `only`
+/// names the labels to answer, the rest are context for the scoring.
+struct ClassifyQuery: Codable {
+    var labels: [ClassifyLabel]
+    var roots: [String]
+    var exclude: [String]
+    var within: [String]?
+    var perLabel: Int
+    var minScore: Double
+    var only: [String]? = nil
+}
+
+struct ClassifyLabel: Codable {
+    let id: String
+    let prompts: [String]     // phrasings of one idea, averaged
+}
+
+struct ClassifyClass: Codable {
+    let id: String
+    let hits: [SearchHit]     // best first
 }
 
 // MARK: - Plugin-declared settings (rendered by the host's Plugin Settings UI)
@@ -151,6 +177,7 @@ struct SuggestResponse: Codable {
     var indexedCount: Int? = nil      // search plugins: images in the persisted index
     var pairs: [DuplicatePair]? = nil // duplicates plugins: pairs at or above the threshold
     var explore: ExploreResult? = nil // explore plugins: the candidate pool
+    var classes: [ClassifyClass]? = nil // classify plugins: hits per label
 }
 
 /// One ranked search match. `score` is plugin-defined (CLIP cosine for

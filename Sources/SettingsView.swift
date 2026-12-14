@@ -16,7 +16,7 @@ struct OverlapSettingsView: View {
                 Text("Off shows icons, which take less room.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section("Explore Keys") {
+            Section("Discover Keys") {
                 ForEach(ExploreAction.allCases) { action in
                     LabeledContent(action.title) {
                         Button(recording == action ? "Press a key…" : bindings.label(action)) {

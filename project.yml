@@ -24,6 +24,9 @@ targets:
         buildPhase: resources
       - path: Resources/TutorialImages
         buildPhase: resources
+      - path: Resources/Schemas
+        type: folder
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mike.overlap
